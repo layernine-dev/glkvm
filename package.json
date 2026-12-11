@@ -22,9 +22,9 @@
     "release:publish": "node scripts/release.cjs publish"
   },
   "devDependencies": {
-    "@electron/packager": "^20.3.0",
-    "@types/node": "^26.6.6",
-    "electron": "^45.3.4",
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^26.6.12",
+    "electron": "^45.7.0",
     "typescript": "^7.0.2"
   },
   "trustedDependencies": [
