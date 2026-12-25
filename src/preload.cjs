@@ -207,7 +207,7 @@ window.addEventListener('focusin', reportPlayerFocus);
 window.addEventListener('focusout', () => queueMicrotask(reportPlayerFocus));
 let keyboardBusy = false;
 ipcRenderer.on('glkvm:keyboard-action', async (_event, command) => {
-  if (!player || !ready || !controlEnabled || moving || !playerFocused() || keyboardBusy) return;
+  if (!player || !ready || !controlEnabled || moving || !document.hasFocus() || !playerFocused() || keyboardBusy) return;
   const target = player;
   if (!['insert', 'secureAttention', 'paste'].includes(command?.action)) return;
   keyboardBusy = true;
@@ -247,17 +247,31 @@ let pasteAbort = null;
 let pasteOverlay = null;
 /** True from an Escape press that canceled a paste until that key is released. */
 let pasteEscapeHeld = false;
-/** Splits text into chunks of at most `length` characters without splitting a character or a CRLF line break. @param {string} text @param {number} length */
-function pasteChunks(text, length) {
-  const characters = Array.from(text);
-  const chunks = [];
-  for (let start = 0; start < characters.length;) {
-    let end = Math.min(start + length, characters.length);
-    if (end < characters.length && end - start > 1 && characters[end - 1] === '\r' && characters[end] === '\n') end--;
-    chunks.push(characters.slice(start, end).join(''));
+/** @param {string} text @param {number} offset */
+function characterWidth(text, offset) {
+  return (text.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+}
+/** Count code points for progress without materializing the whole clipboard as an array.
+ * @param {string} text */
+function characterCount(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; i += characterWidth(text, i)) count++;
+  return count;
+}
+/** Slice only the next request, keeping surrogate pairs and CRLF together.
+ * @param {string} text */
+function* pasteChunks(text) {
+  for (let start = 0; start < text.length;) {
+    let end = start;
+    let count = 0;
+    while (count < pasteChunkLength && end < text.length) {
+      end += characterWidth(text, end);
+      count++;
+    }
+    if (text[end - 1] === '\r' && text[end] === '\n') { end--; count--; }
+    yield { chunk: text.slice(start, end), count };
     start = end;
   }
-  return chunks;
 }
 function cancelPaste() { pasteAbort?.abort(); }
 /** @param {number} sent @param {number} total */
@@ -282,16 +296,15 @@ function showPasteProgress(sent, total) {
 /** Sends text in chunks so every request finishes within its timeout. Escape or Cancel stops before the next chunk.
  * @param {string} text @param {string} keymap */
 async function pasteText(text, keymap) {
-  const chunks = pasteChunks(text, pasteChunkLength);
-  const total = Array.from(text).length;
+  const total = characterCount(text);
   const abort = new AbortController();
   // Only a multi-part paste shows its progress and can be canceled; Escape otherwise stays a remote key.
-  if (chunks.length > 1) pasteAbort = abort;
+  if (total > pasteChunkLength) pasteAbort = abort;
   let sent = 0;
   try {
-    for (const chunk of chunks) {
-      if (abort.signal.aborted || !controlEnabled || moving) return;
-      if (chunks.length > 1) showPasteProgress(sent, total);
+    for (const { chunk, count } of pasteChunks(text)) {
+      if (abort.signal.aborted || !ready || !controlEnabled || moving || !document.hasFocus() || !playerFocused()) return;
+      if (total > pasteChunkLength) showPasteProgress(sent, total);
       try {
         // Match the vendor Toolbox's authenticated text endpoint. Do not log text or tokens.
         const tokens = JSON.parse(localStorage.getItem('gl-kvm-token-keys') || '{}');
@@ -307,7 +320,7 @@ async function pasteText(text, keymap) {
         if (abort.signal.aborted) return;
         throw new PasteError(`Text could not be sent after ${sent} of ${total} characters. The failed part may have been partially typed; the rest was not retried. Check the connection and remote keyboard layout.`, { cause: error });
       }
-      sent += Array.from(chunk).length;
+      sent += count;
     }
   } finally {
     if (pasteAbort === abort) pasteAbort = null;
@@ -317,6 +330,8 @@ async function pasteText(text, keymap) {
 
 /** @param {unknown} [preserveLocalModifiers] @param {boolean} [preserveFocus] */
 function releaseInput(preserveLocalModifiers = false, preserveFocus = false) {
+  // A later refocus or reconnect must not resume a paste started on the old target.
+  cancelPaste();
   pendingModifiers.clear();
   if (preserveLocalModifiers !== true) { heldModifiers.clear(); consumedKeys.clear(); }
   releasing = true;
@@ -1198,8 +1213,12 @@ function installAudioRouting(bridge) {
     // after the page's first device request. Wait for it (bounded) instead of reporting it missing.
     if (wanted.microphone && !micOn() && route?.inputAllowed && route.inputMissing) {
       reportStartup(wanted, speakerState, 'waiting');
-      for (let i = 0; i < 200 && !micOn() && route?.inputAllowed && route.inputMissing; i++) {
-        await sleep(100);
+      // Delayed renderer timers must not accumulate into a longer startup wait.
+      const deadline = performance.now() + 20000;
+      while (!micOn() && route?.inputAllowed && route.inputMissing) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) break;
+        await sleep(Math.min(100, remaining));
         if (!fresh()) return;
       }
     }

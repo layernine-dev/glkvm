@@ -81,10 +81,13 @@ server.listen(0, '127.0.0.1', async () => {
     console.log(`GLKVM_SHUTDOWN_PROCESSES ${JSON.stringify(pids)}`);
     // Check the OS socket table, not just a command-line flag or ICE SDP:
     // Chromium creates its responder even when media permission allows raw IPs.
-    const sockets = spawnSync('/usr/sbin/lsof', ['-nP', '-a', '-p', pids.join(','), '-iUDP:5353', '-F', 'pn'], { encoding: 'utf8', timeout: 5000 });
+    // Avoid stat calls on unrelated network mounts and their warnings. Include
+    // our TCP listener as a positive control even when no mDNS socket matches.
+    const sockets = spawnSync('/usr/sbin/lsof', ['-bnPw', '-a', '-p', pids.join(','), '-iUDP:5353', `-iTCP:${address.port}`, '-F', 'pP'], { encoding: 'utf8', timeout: 5000 });
     assert.ok(sockets.status === 0 || sockets.status === 1, sockets.error?.message || sockets.stderr);
     assert.equal(sockets.stderr, '');
-    assert.equal(sockets.stdout, '', 'Live WebRTC must not create Chromium mDNS responder sockets');
+    assert.match(sockets.stdout, /^PTCP$/m, 'The fixture TCP socket must be visible');
+    assert.doesNotMatch(sockets.stdout, /^PUDP$/m, 'Live WebRTC must not create Chromium mDNS responder sockets');
     const ses = connection.webContents.session;
     const nativeClose = ses.closeAllConnections.bind(ses);
     ses.closeAllConnections = async () => {
