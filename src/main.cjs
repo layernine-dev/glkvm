@@ -426,7 +426,15 @@ function showDevice(device, consoleWindow = false, background = false) {
   updateCatalog();
   if (!consoleWindow && device.startMode === 'options-enabled') setDeviceOptions(entry, true);
   applyMute(entry);
-  win.on('closed', () => { if (entry.loginTimer) clearTimeout(entry.loginTimer); if (entry.audio.saltTimer) clearTimeout(entry.audio.saltTimer); collection.delete(device.id); installMenu(); updateCatalog(); syncAudio(); });
+  win.on('closed', () => {
+    if (entry.loginTimer) clearTimeout(entry.loginTimer);
+    if (entry.audio.saltTimer) clearTimeout(entry.audio.saltTimer);
+    collection.delete(device.id);
+    // A failed or pending sign-in has no visible controls of its own. Never leave
+    // its renderer polling or submitting credentials after its viewer is gone.
+    if (!consoleWindow) destroyLoginHelper(device.id);
+    installMenu(); updateCatalog(); syncAudio();
+  });
   // Audio profiles follow native window focus and visibility, not player focus.
   if (!consoleWindow) for (const name of /** @type {const} */ (['focus', 'blur', 'show', 'hide', 'minimize', 'restore'])) win.on(/** @type {'focus'} */ (name), () => { syncAudio(); syncVideo(); });
   win.on('focus', () => { lastDeviceId = device.id; installMenu(); });
@@ -497,6 +505,12 @@ function showDevice(device, consoleWindow = false, background = false) {
   });
   void win.loadURL(`${device.origin}/`).catch(() => {});
   return entry;
+}
+
+/** @param {string} id */
+function destroyLoginHelper(id) {
+  const helper = consoles.get(id);
+  if (helper?.background && !helper.window.isDestroyed()) helper.window.destroy();
 }
 
 function toggleDeviceSettings() {
@@ -648,6 +662,8 @@ ipcMain.handle('glkvm:settings-save', async (event, value) => {
       if (entry.window.isDestroyed()) continue;
       const updated = next.devices.find(device => device.id === entry.device.id);
       if (!updated || updated.origin !== entry.device.origin) {
+        destroyLoginHelper(entry.device.id);
+        if (entry.window.isDestroyed()) continue;
         releaseInput(entry); entry.window.close();
       } else {
         const passwordChanged = entry.device.encryptedPassword !== updated.encryptedPassword;
@@ -657,8 +673,7 @@ ipcMain.handle('glkvm:settings-save', async (event, value) => {
           if (entry.loginTimer) clearTimeout(entry.loginTimer);
           entry.loginTimer = null;
           entry.loginStatus = '';
-          const helper = consoles.get(updated.id);
-          if (helper?.background) helper.window.close();
+          destroyLoginHelper(updated.id);
         }
         entry.window.setTitle(clean ? updated.name : `${updated.name} — Device Settings`);
         if (clean && previous.controlEnabled !== next.controlEnabled) { releaseInput(entry); entry.controlEnabled = next.controlEnabled; entry.moving = false; sendMode(entry); }
@@ -673,7 +688,7 @@ ipcMain.handle('glkvm:settings-save', async (event, value) => {
     for (const entry of windows.values()) {
       entry.audio.saltAttempts = 0;
       sendStartup(entry);
-      if (entry.needsLogin && entry.device.encryptedPassword) {
+      if (next.devices.includes(entry.device) && entry.needsLogin && entry.device.encryptedPassword) {
         if (!consoles.has(entry.device.id)) beginLogin(entry);
         showDevice(entry.device, true, true);
       }
@@ -760,7 +775,7 @@ ipcMain.on('glkvm:audio-startup-status', (event, value) => {
 ipcMain.on('glkvm:ready', event => { const entry = deviceSender(event); if (entry) sendMode(entry); });
 ipcMain.on('glkvm:login-required', event => {
   const entry = deviceSender(event);
-  if (!entry || windows.get(entry.device.id) !== entry || entry.needsLogin) return;
+  if (!entry || windows.get(entry.device.id) !== entry || !config.devices.includes(entry.device) || entry.needsLogin) return;
   entry.needsLogin = true;
   if (!entry.device.encryptedPassword) return;
   beginLogin(entry);
@@ -808,6 +823,7 @@ ipcMain.on('glkvm:stream-state', (event, streaming) => {
   entry.streaming = streaming === true;
   if (entry.streaming) {
     entry.needsLogin = false;
+    destroyLoginHelper(entry.device.id);
     if (entry.loginTimer) clearTimeout(entry.loginTimer);
     entry.loginTimer = null;
     if (entry.loginStatus) { entry.loginStatus = ''; sendMode(entry); }

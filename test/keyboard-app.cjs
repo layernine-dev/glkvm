@@ -135,6 +135,17 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(pastes.length, 6, 'No part is sent after Cancel');
     assert.equal(await win.webContents.executeJavaScript("document.activeElement === document.querySelector('#stream-box')"), true, 'The player keeps the keyboard focus');
     assert.deepEqual(await win.webContents.executeJavaScript('window.keyLog'), []);
+    // Refocusing before the device responds must not resume the old transfer.
+    heldPrints = [];
+    press('V', ['meta']);
+    await waitFor(() => heldPrints?.length === 1);
+    await win.webContents.executeJavaScript("document.querySelector('#stream-box').blur()");
+    await waitFor(() => win.webContents.executeJavaScript("document.querySelector('#glkvm-paste').hidden"));
+    await win.webContents.executeJavaScript("document.querySelector('#stream-box').focus()");
+    for (const answer of heldPrints.splice(0)) answer();
+    heldPrints = null;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(pastes.length, 7, 'No part is sent after losing player focus');
     // Later checks count pastes from the first one.
     pastes.splice(1); clipboardText = 'Notes test\nÄÖÜ';
     await win.webContents.executeJavaScript('window.keyLog = []');
