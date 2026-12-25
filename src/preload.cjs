@@ -1213,8 +1213,12 @@ function installAudioRouting(bridge) {
     // after the page's first device request. Wait for it (bounded) instead of reporting it missing.
     if (wanted.microphone && !micOn() && route?.inputAllowed && route.inputMissing) {
       reportStartup(wanted, speakerState, 'waiting');
-      for (let i = 0; i < 200 && !micOn() && route?.inputAllowed && route.inputMissing; i++) {
-        await sleep(100);
+      // Delayed renderer timers must not accumulate into a longer startup wait.
+      const deadline = performance.now() + 20000;
+      while (!micOn() && route?.inputAllowed && route.inputMissing) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) break;
+        await sleep(Math.min(100, remaining));
         if (!fresh()) return;
       }
     }
