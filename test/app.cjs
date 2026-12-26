@@ -318,12 +318,26 @@ server.listen(0, '127.0.0.1', async () => {
       const value = await window.settings.load();
       value.devices[0].startMode = 'options-enabled';
       value.devices[0].windowScale = 2;
+      value.devices[0].password = 'incorrect-fixture-secret';
       const result = await window.settings.save(value);
       if (!result.ok) throw new Error(result.error);
     })()`);
     await clean.webContents.session.clearStorageData({ storages: ['localstorage'] });
+    clean.webContents.reload();
+    await waitFor(() => BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Renamed — Device Settings'));
+    const pendingLogin = BrowserWindow.getAllWindows().find(win => win.getTitle() === 'Renamed — Device Settings');
+    assert.ok(pendingLogin);
+    await waitFor(() => !pendingLogin.webContents.isLoading());
+    await waitFor(() => pendingLogin.webContents.executeJavaScript("localStorage.getItem('fixture-login-attempts') === '1'"));
     clean.close();
     await waitFor(() => clean.isDestroyed());
+    await waitFor(() => pendingLogin.isDestroyed());
+    await settings.webContents.executeJavaScript(`(async () => {
+      const value = await window.settings.load();
+      value.devices[0].password = 'fixture-secret';
+      const result = await window.settings.save(value);
+      if (!result.ok) throw new Error(result.error);
+    })()`);
     await settings.webContents.executeJavaScript("window.settings.open('fixture')");
     await waitFor(() => BrowserWindow.getAllWindows().some(win => win.getTitle() === 'Renamed'));
     const reopened = BrowserWindow.getAllWindows().find(win => win.getTitle() === 'Renamed');
