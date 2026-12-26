@@ -57,6 +57,28 @@ The build fails on any other shipped dependency without a license text. Existing
 upstream notices remain intact, and the project's license does not replace them.
 Use `bun run licenses:check` to verify the app's complete bundled notice inventory.
 
+## Electron 45.8.2 runtime review (2026-12-26)
+
+The [Electron 45.8.2 release](https://releases.electronjs.org/release/v45.8.2)
+includes Chromium 156.0.8078.159 and Node.js 24.24.0. Changes since 45.3.4
+include [renderer timer and window fixes](https://releases.electronjs.org/release/v45.6.0),
+[code cache fixes](https://releases.electronjs.org/release/v45.6.2) and
+[WebRTC backports](https://releases.electronjs.org/release/v45.7.0).
+
+Compared with the previously reviewed pair, the [Electron salt implementation](https://github.com/electron/electron/blob/v45.8.2/shell/browser/media/media_device_id_salt.cc)
+and [`GetMediaDeviceIDSalt`](https://github.com/electron/electron/blob/v45.8.2/shell/browser/electron_browser_client.cc#L1050-L1061)
+are unchanged. The Chromium files for [device IDs](https://github.com/chromium/chromium/blob/156.0.8078.159/content/browser/media/media_devices_util.cc),
+[CoreAudio UIDs](https://github.com/chromium/chromium/blob/156.0.8078.159/media/audio/mac/core_audio_util_mac.cc)
+and the [WebRTC mDNS switch](https://github.com/chromium/chromium/blob/156.0.8078.159/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc#L795-L803)
+are identical to 156.0.8078.100. The signed device-ID fixture verified the
+mapping against two origins with fake speakers, including salt rotation,
+origin changes and silent handling of a missing device.
+
+The build now uses [Packager 20.3.1](https://github.com/electron/packager/releases/tag/v20.3.1)
+for relative symlink preservation, [asar 4.3.4](https://github.com/electron/asar/releases/tag/v4.3.4)
+for directory symlink lookups and [osx-sign 2.7.3](https://github.com/electron/osx-sign/releases/tag/v2.7.3)
+for plist v5 support. The shipped updater dependency tree is unchanged.
+
 ## Electron 45 runtime review (2026-11-19)
 
 The maintainer authorized Electron 45 beta for the experimental local-display-sleep
