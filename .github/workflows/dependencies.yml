@@ -13,7 +13,7 @@ concurrency:
 jobs:
   upgrade:
     if: github.repository == 'layernine-dev/glkvm'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     steps:
       - uses: actions/checkout@v7
         with:
